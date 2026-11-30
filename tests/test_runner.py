@@ -41,17 +41,17 @@ class FakeClient(FakeAPI):
         return self.retrieve_bars(cid, start, end)
 
 
-def make_runner(tmp_path, mode, bars, monkeypatch, start_at):
+def make_runner(tmp_path, mode, bars, monkeypatch, start_at, balance=50000.0, practice=False):
     cfg = deep_merge(DEFAULTS, {
         "strategies": {"enabled": ["orb"]},
         "management": {"breakeven_at_r": 0, "time_stop_minutes": 0},
         "live": {"account_id": 1, "state_file": str(tmp_path / "state.json"),
                  "journal_file": str(tmp_path / "trades.csv"), "warmup_days": 1},
     })
-    client = FakeClient(bars)
+    client = FakeClient(bars, balance=balance)
     clock = {"now": start_at}
     monkeypatch.setattr(live_mod, "utcnow", lambda: clock["now"])
-    r = Runner(cfg, client, mode=mode)
+    r = Runner(cfg, client, mode=mode, practice=practice)
     r.setup()
     r.warmup()
     r._seed_today()
@@ -90,8 +90,9 @@ def test_runner_trades_and_flattens(tmp_path, monkeypatch, mode):
         assert placed[0][4]["ticks"] < 0  # signed stop ticks for a long
         assert client.positions == [] and client.orders == {}
     r._save()
-    assert (tmp_path / ("state.json" if mode == "live" else "state_paper.json")).exists()
-    journal = tmp_path / ("trades.csv" if mode == "live" else "trades_paper.csv")
+    # Files are per account (id 1) so a practice account never shares state with the Combine.
+    assert (tmp_path / ("state_1.json" if mode == "live" else "state_1_paper.json")).exists()
+    journal = tmp_path / ("trades_1.csv" if mode == "live" else "trades_1_paper.csv")
     assert len(journal.read_text().strip().splitlines()) == 2  # header + 1 trade
 
 
@@ -111,3 +112,32 @@ def test_runner_lists_accounts_when_id_missing(tmp_path):
     r = Runner(cfg, FakeClient([]), mode="paper")
     with pytest.raises(RuntimeError, match="50KTC-TEST"):
         r.setup()
+
+
+def test_practice_mode_rehearses_combine_from_account_balance(tmp_path, monkeypatch):
+    r, client, clock = make_runner(tmp_path, "live", [], monkeypatch, start_at=ct(D, 8, 0),
+                                   balance=150000.0, practice=True)
+    t = r.engine.risk.t
+    assert t.start == 150000.0
+    assert t.mll == 148000.0
+    assert t.status == "active" and t.total_profit == 0
+    assert r.engine.risk.can_open()[0]
+    r._save()
+    # The rehearsal's starting balance survives a restart.
+    r2 = Runner(r.cfg, client, mode="live", practice=True)
+    r2.setup()
+    assert r2.engine.risk.t.start == 150000.0
+
+
+def test_large_balance_without_practice_flag_is_refused(tmp_path, monkeypatch):
+    with pytest.raises(RuntimeError, match="--practice"):
+        make_runner(tmp_path, "live", [], monkeypatch, start_at=ct(D, 8, 0), balance=150000.0)
+
+
+def test_account_id_override_picks_account(tmp_path):
+    cfg = deep_merge(DEFAULTS, {"live": {"account_id": 999, "state_file": str(tmp_path / "s.json"),
+                                         "journal_file": str(tmp_path / "t.csv")}})
+    r = Runner(cfg, FakeClient([]), mode="paper", account_id=1)
+    r.setup()
+    assert r.account["id"] == 1
+    assert r.state_file.endswith("s_1_paper.json")

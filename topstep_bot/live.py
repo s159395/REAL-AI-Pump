@@ -36,6 +36,12 @@ def utcnow() -> datetime:
     return datetime.now(timezone.utc)
 
 
+def account_file(base: str, suffix: str) -> str:
+    """state/combine_state.json + "_123" -> state/combine_state_123.json"""
+    p = Path(base)
+    return str(p.with_name(f"{p.stem}{suffix}{p.suffix}"))
+
+
 class TradeJournal:
     FIELDS = ["trading_day", "strategy", "side", "size", "entry_time", "entry_price", "exit_time",
               "exit_price", "gross_pnl", "fees", "net_pnl", "r_multiple", "exit_reason", "reason"]
@@ -57,7 +63,15 @@ class TradeJournal:
 
 
 class Runner:
-    def __init__(self, cfg: dict, client: ProjectXClient, mode: str = "paper", flatten_on_exit: bool = True):
+    def __init__(
+        self,
+        cfg: dict,
+        client: ProjectXClient,
+        mode: str = "paper",
+        flatten_on_exit: bool = True,
+        account_id: Optional[int] = None,
+        practice: bool = False,
+    ):
         if mode not in ("paper", "live"):
             raise ValueError("mode must be 'paper' or 'live'")
         self.cfg = cfg
@@ -73,18 +87,24 @@ class Runner:
         self.inst: Optional[Instrument] = None
         self.last_ts: Optional[datetime] = None
         self.last_price: Optional[float] = None
-        state = self.lc.get("state_file", "state/combine_state.json")
-        self.state_file = state if mode == "live" else state.replace(".json", "_paper.json")
-        journal = self.lc.get("journal_file", "logs/trades.csv")
-        self.journal = TradeJournal(journal if mode == "live" else journal.replace(".csv", "_paper.csv"))
+        self.account_id_override = account_id
+        self.practice = practice
+        # Set in setup() once the account is known: each account gets its own files.
+        self.state_file = ""
+        self.journal: Optional[TradeJournal] = None
+
+    def _account_paths(self, acct_id: int) -> None:
+        suffix = f"_{acct_id}" + ("" if self.mode == "live" else "_paper")
+        self.state_file = account_file(self.lc.get("state_file", "state/combine_state.json"), suffix)
+        self.journal = TradeJournal(account_file(self.lc.get("journal_file", "logs/trades.csv"), suffix))
 
     # ---- setup -----------------------------------------------------------------
     def _pick_account(self) -> dict:
         accounts = self.client.search_accounts(only_active=True)
         if not accounts:
             raise RuntimeError("no active TopstepX accounts found for this API key")
-        want_id = self.lc.get("account_id")
-        want_name = self.lc.get("account_name")
+        want_id = self.account_id_override if self.account_id_override is not None else self.lc.get("account_id")
+        want_name = None if self.account_id_override is not None else self.lc.get("account_name")
         for a in accounts:
             if want_id is not None and int(a.get("id")) == int(want_id):
                 return a
@@ -95,7 +115,7 @@ class Runner:
             for a in accounts
         )
         raise RuntimeError(
-            "Set live.account_id (or live.account_name) in your config to one of:\n" + listing
+            "Pick an account with --account-id (or live.account_id in config.yaml):\n" + listing
         )
 
     def _resolve_instrument(self) -> Instrument:
@@ -118,8 +138,26 @@ class Runner:
     def _load_tracker(self, balance: float) -> CombineTracker:
         rules = self.cfg.get("combine", {})
         state = CombineTracker.load_state(self.state_file)
-        if state is None:
+        if state is None and self.practice:
+            max_loss = float(rules.get("max_loss_limit", 2000))
+            state = CombineState(
+                balance=balance, mll=balance - max_loss, peak_eod=balance, peak_intraday=balance,
+                day_start_balance=balance, starting_balance=balance,
+            )
+            log.info(
+                "Practice mode: rehearsing a fresh Combine from this account's balance %.2f "
+                "(target %.2f, Max Loss Limit %.2f).",
+                balance, balance + float(rules.get("profit_target", 3000)), balance - max_loss,
+            )
+        elif state is None:
             start = float(rules.get("starting_balance", 50000))
+            if balance - start >= float(rules.get("profit_target", 3000)):
+                raise RuntimeError(
+                    f"This account's balance ({balance:,.2f}) is already past the Combine profit target "
+                    f"from a {start:,.0f} start, so the bot would think it has passed and never trade. "
+                    "If this is a practice account, add --practice to rehearse a fresh Combine from its "
+                    "current balance."
+                )
             max_loss = float(rules.get("max_loss_limit", 2000))
             peak = max(start, balance)
             mll = rules.get("resume_mll")
@@ -147,6 +185,7 @@ class Runner:
             raise RuntimeError(f"account {self.account.get('name')} cannot trade right now (canTrade=false)")
         self.inst = self._resolve_instrument()
         acct_id = int(self.account["id"])
+        self._account_paths(acct_id)
         balance = float(self.account.get("balance") or self.cfg["combine"]["starting_balance"])
         tracker = self._load_tracker(balance if self.mode == "live" else float(self.cfg["combine"]["starting_balance"]))
         if self.mode == "live" and abs(tracker.balance - balance) >= 1.0:
@@ -220,7 +259,8 @@ class Runner:
 
     # ---- callbacks ----------------------------------------------------------------
     def _on_trade(self, t: TradeRecord) -> None:
-        self.journal.write(t)
+        if self.journal is not None:
+            self.journal.write(t)
         self._save()
 
     def _on_event(self, ev: EngineEvent) -> None:
@@ -232,7 +272,7 @@ class Runner:
         log.log(level, "[%s] %s", ev.kind.upper(), ev.message)
 
     def _save(self) -> None:
-        if self.engine is not None:
+        if self.engine is not None and self.state_file:
             self.engine.risk.t.save(self.state_file)
 
     def _reconcile_balance(self) -> None:

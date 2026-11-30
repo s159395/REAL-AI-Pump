@@ -33,6 +33,9 @@ class CombineState:
     daily_pnl: dict = field(default_factory=dict)  # "YYYY-MM-DD" -> realized net P&L
     status: str = ACTIVE
     status_reason: str = ""
+    # The balance this Combine started from. Normally 50,000; on a practice
+    # account it is whatever the account held when the rehearsal began.
+    starting_balance: Optional[float] = None
 
     def to_json(self) -> str:
         return json.dumps(asdict(self), indent=2, sort_keys=True)
@@ -61,7 +64,12 @@ class CombineTracker:
             peak_eod=self.start,
             peak_intraday=self.start,
             day_start_balance=self.start,
+            starting_balance=self.start,
         )
+        if self.s.starting_balance is not None:
+            self.start = float(self.s.starting_balance)
+        else:
+            self.s.starting_balance = self.start
 
     # ---- persistence ---------------------------------------------------
     def save(self, path: str | Path) -> None:

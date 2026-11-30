@@ -85,6 +85,31 @@ trading is not.
 
 ---
 
+## Using a TopstepX practice account first
+
+A practice account is the safe place to prove the bot works with real orders
+before it touches your Combine.
+
+```bash
+python -m topstep_bot accounts                                  # note the practice account's id
+python -m topstep_bot selftest --account-id <PRACTICE_ID> --confirm
+python -m topstep_bot live --account-id <PRACTICE_ID> --practice --confirm
+```
+
+* **`selftest`** takes about a minute and must run while the market is open.
+  * It buys 1 contract with a 40-tick stop and 80-tick target, checks that both
+    bracket orders landed on the correct side, and moves the stop.
+  * Then it closes the trade and confirms no orders are left working.
+  * Run it until it says `SELF-TEST PASSED`. If the bracket step fails, enable
+    **Auto OCO Brackets** in TopstepX and run it again.
+* **`--practice`** rehearses a fresh 50K Combine from whatever balance the
+  practice account holds: target = balance + $3,000, Max Loss Limit = balance -
+  $2,000. Without it, a practice account holding more than $53,000 would look
+  like an already-passed Combine, so the bot refuses to start.
+* Every account keeps its own state and trade journal, for example
+  `state/combine_state_<id>.json` and `logs/trades_<id>.csv`, so practice
+  results never mix with your Combine.
+
 ## The workflow: backtest → paper → live
 
 ```bash
@@ -100,10 +125,14 @@ python -m topstep_bot backtest --data data/mnq_1m.csv --trades-out results/trade
 # 4. Paper trade: live data, simulated fills, no orders sent. Run it for days, not minutes.
 python -m topstep_bot paper
 
-# 5. Live on your Combine account (real orders)
-python -m topstep_bot live --confirm
+# 5. Practice account: self-test, then run it there (see above)
+python -m topstep_bot selftest --account-id <PRACTICE_ID> --confirm
+python -m topstep_bot live --account-id <PRACTICE_ID> --practice --confirm
 
-# Check the bot's view of your Combine at any time
+# 6. Live on your Combine account (real orders)
+python -m topstep_bot live --account-id <COMBINE_ID> --confirm
+
+# Check the bot's view of each account at any time
 python -m topstep_bot status
 ```
 
@@ -136,9 +165,9 @@ Tips for honest results:
 * The bot polls TopstepX every 5 seconds and evaluates strategies on completed
   bars.
 * Every action is logged to the console and `logs/bot.log`. Trades go to
-  `logs/trades.csv`.
+  `logs/trades_<account id>.csv`.
 * Combine state (balance, trailing MLL, daily P&L for the consistency rule) is
-  saved to `state/combine_state.json`.
+  saved per account to `state/combine_state_<account id>.json`.
   * Keep this file between runs.
   * If you start the bot on an account that has already traded, set
     `combine.resume_mll` and `combine.resume_best_day` from your TopstepX
@@ -169,6 +198,7 @@ topstep_bot/
   broker/projectx.py  TopstepX / ProjectX REST client
   broker/live.py  live order execution with bracket verification
   live.py         paper/live runner (polling loop, state, journal)
+  selftest.py     one-trade order-handling check for a practice account
   backtest.py     continuous backtest + rolling Combine simulation
 tests/            unit + end-to-end tests against a fake TopstepX API
 ```

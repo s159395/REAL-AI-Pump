@@ -140,29 +140,54 @@ def cmd_run(args, cfg, mode: str) -> int:
         print("Live mode places REAL orders on your TopstepX account.\n"
               "Run it again with --confirm once you have backtested and paper traded this configuration.")
         return 2
-    runner = Runner(cfg, _client(cfg), mode=mode, flatten_on_exit=not args.keep_position_on_exit)
+    runner = Runner(cfg, _client(cfg), mode=mode, flatten_on_exit=not args.keep_position_on_exit,
+                    account_id=args.account_id, practice=args.practice)
     runner.run()
     return 0
 
 
+def cmd_selftest(args, cfg) -> int:
+    from .selftest import selftest_cli
+
+    acct = args.account_id if args.account_id is not None else cfg["live"].get("account_id")
+    if acct is None:
+        print("Pass --account-id (run `python -m topstep_bot accounts` to list them).")
+        return 2
+    if not args.confirm:
+        print(f"The self-test places and closes one REAL 1-contract test trade on account {acct}.\n"
+              "Use your PRACTICE account. Re-run with --confirm to go ahead.")
+        return 2
+    return selftest_cli(cfg, _client(cfg), int(acct))
+
+
 def cmd_status(args, cfg) -> int:
+    from .live import account_file
     from .risk import CombineTracker
 
-    path = cfg["live"].get("state_file", "state/combine_state.json")
-    if args.paper:
-        path = path.replace(".json", "_paper.json")
-    st = CombineTracker.load_state(path)
-    if st is None:
-        print(f"No state file at {path}")
+    base = cfg["live"].get("state_file", "state/combine_state.json")
+    if args.account_id is not None:
+        paths = [Path(account_file(base, f"_{args.account_id}" + ("_paper" if args.paper else "")))]
+    else:
+        b = Path(base)
+        paths = sorted(b.parent.glob(f"{b.stem}_*{b.suffix}")) if b.parent.exists() else []
+    if not paths or not any(p.exists() for p in paths):
+        print(f"No saved state yet in {Path(base).parent}/ (it appears after the bot first runs).")
         return 1
-    t = CombineTracker(cfg["combine"], st)
-    print(f"Status     : {t.status.upper()} {t.s.status_reason}")
-    print(f"Balance    : {t.balance:,.2f}  (profit {t.total_profit:+,.2f} / target {t.target:,.2f})")
-    print(f"MLL        : {t.mll:,.2f}  (room {t.balance - t.mll:,.2f})")
-    print(f"Best day   : {t.best_day:,.2f}  consistency ok: {t.consistency_ok()}")
-    print(f"Days traded: {t.trading_days}")
-    for d, p in sorted(t.s.daily_pnl.items()):
-        print(f"  {d}: {p:+,.2f}")
+    for path in paths:
+        st = CombineTracker.load_state(path)
+        if st is None:
+            continue
+        t = CombineTracker(cfg["combine"], st)
+        print(f"== {path}")
+        print(f"Status     : {t.status.upper()} {t.s.status_reason}")
+        print(f"Balance    : {t.balance:,.2f}  (profit {t.total_profit:+,.2f} / target {t.target:,.2f}, "
+              f"started at {t.start:,.2f})")
+        print(f"MLL        : {t.mll:,.2f}  (room {t.balance - t.mll:,.2f})")
+        print(f"Best day   : {t.best_day:,.2f}  consistency ok: {t.consistency_ok()}")
+        print(f"Days traded: {t.trading_days}")
+        for d, p in sorted(t.s.daily_pnl.items()):
+            print(f"  {d}: {p:+,.2f}")
+        print()
     return 0
 
 
@@ -204,10 +229,18 @@ def main(argv=None) -> int:
         p = sub.add_parser(name, help=helptext)
         p.add_argument("--keep-position-on-exit", action="store_true",
                        help="don't flatten on Ctrl+C (server-side brackets stay active)")
+        p.add_argument("--account-id", type=int, default=None, help="overrides live.account_id")
+        p.add_argument("--practice", action="store_true",
+                       help="practice account: rehearse a fresh Combine from its current balance")
         if name == "live":
             p.add_argument("--confirm", action="store_true", help="required: confirms you want real orders")
 
-    st = sub.add_parser("status", help="show the saved Combine state")
+    t = sub.add_parser("selftest", help="place + close one test trade to check order handling (practice account)")
+    t.add_argument("--account-id", type=int, default=None)
+    t.add_argument("--confirm", action="store_true", help="required: the test trade is a real order")
+
+    st = sub.add_parser("status", help="show the saved Combine state for each account")
+    st.add_argument("--account-id", type=int, default=None)
     st.add_argument("--paper", action="store_true")
 
     args = ap.parse_args(argv)
@@ -230,6 +263,8 @@ def main(argv=None) -> int:
         return cmd_accounts(args, cfg)
     if args.cmd in ("paper", "live"):
         return cmd_run(args, cfg, args.cmd)
+    if args.cmd == "selftest":
+        return cmd_selftest(args, cfg)
     if args.cmd == "status":
         return cmd_status(args, cfg)
     return 1
