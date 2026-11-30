@@ -141,3 +141,23 @@ def test_account_id_override_picks_account(tmp_path):
     r.setup()
     assert r.account["id"] == 1
     assert r.state_file.endswith("s_1_paper.json")
+
+
+def test_150k_practice_account_full_session(tmp_path, monkeypatch):
+    """A $150K practice account rehearsing the 50K rules trades exactly like a fresh 50K Combine."""
+    bars = session_bars()
+    r, client, clock = make_runner(tmp_path, "live", bars, monkeypatch, start_at=ct(D, 8, 0),
+                                   balance=150000.0, practice=True)
+    t = ct(D, 8, 1)
+    while t <= ct(D, 15, 3):
+        clock["now"] = t + timedelta(seconds=2)
+        client.price = 20031.0
+        r.step()
+        t += timedelta(minutes=1)
+    eng = r.engine
+    assert len(eng.trades) == 1 and eng.trades[0].exit_reason == "flatten time"
+    # Same 50K risk sizing as a real Combine: ~$200 risk on a 20-pt MNQ stop = 4 contracts, not 150K-sized.
+    assert eng.trades[0].size == 4
+    tracker = eng.risk.t
+    assert tracker.start == 150000.0 and tracker.target == 3000.0
+    assert tracker.mll == 148000.0
