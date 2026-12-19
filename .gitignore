@@ -1,6 +1,7 @@
 # secrets and local runtime files
 .env
 config.yaml
+vest_config.yaml
 state/
 logs/
 results/

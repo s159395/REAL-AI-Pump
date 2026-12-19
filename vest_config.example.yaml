@@ -1,0 +1,82 @@
+# Vest scalper configuration.
+# Copy to vest_config.yaml and edit. Anything you leave out uses the built-in
+# default (see vest_scalper/config.py). Keys go in .env, never in this file.
+
+markets:
+  # Vest perp symbols. `python -m vest_scalper markets` lists them all.
+  symbols: [BTC-PERP, ETH-PERP]
+  # Backtest-only specs. Paper/live read the real values from the exchange.
+  # Put the taker fee that `markets` prints here so backtests charge the real fee.
+  specs:
+    BTC-PERP: {price_decimals: 1, size_decimals: 4, taker_fee: 0.0005}
+    ETH-PERP: {price_decimals: 2, size_decimals: 3, taker_fee: 0.0005}
+
+# --- Prop evaluation rules ---------------------------------------------------
+# VERIFY every number on your evaluation's rules page. The bot refuses to trade
+# live until rules_verified is true. For your own (non-prop) account, set
+# enabled: false and only the bot's risk rules below apply.
+prop:
+  enabled: true
+  rules_verified: false
+  starting_balance: 10000
+  profit_target: 1000
+  max_drawdown: 1000          # floor = starting_balance - max_drawdown
+  drawdown_type: static       # static (floor never moves) or trailing
+  daily_loss_limit: 500       # the daily limit you picked; null = none
+  daily_loss_basis: higher    # balance, equity or higher, measured at the daily reset
+  daily_loss_breach: fail     # fail (account closed) or lock (done for the day)
+  day_reset_timezone: UTC
+  day_reset_time: "00:00"
+  consistency_pct: null       # e.g. 0.4 if the best day must be < 40% of total profit
+  min_trading_days: 0
+  # Starting the bot on an account that has already traded? Set the floor from your dashboard:
+  # resume_floor: 9150
+
+# --- The bot's own risk rules (keep them inside the prop limits) -------------
+risk:
+  risk_per_trade: 25          # $ lost at the stop, fees and slippage included (= 1R)
+  max_daily_loss: 200         # bot stops for the day (well inside the prop daily limit)
+  daily_profit_cap: 400       # stop after a big day (consistency rules)
+  max_trades_per_day: 12
+  max_consecutive_losses: 4
+  cooldown_after_loss_minutes: 5
+  max_open_positions: 1       # across all symbols
+  max_leverage: 5
+  floor_buffer: 100           # a stop-out never lands within $100 of the drawdown floor
+  min_reward_cost_ratio: 3.0  # target must pay at least 3x round-trip costs
+  max_spread_bps: 6           # skip entries when the book is wider than this
+
+session:
+  timezone: UTC
+  entry_windows: ["00:00-24:00"]   # e.g. ["07:00-21:00"] to trade only the liquid hours
+  blackouts:
+    # - {date: "2027-01-13", time: "13:25-13:45", flatten: true, label: "CPI"}
+    # - {date: "2027-01-28", time: "18:55-19:45", flatten: true, label: "FOMC"}
+
+strategies:
+  enabled: [ema_pullback, bb_reversion]   # also available: squeeze_breakout
+  ema_pullback:
+    timeframe: 3
+    target_r: 1.5
+  bb_reversion:
+    timeframe: 3
+    bb_std: 2.2
+  squeeze_breakout:
+    timeframe: 5
+    target_r: 2.0
+
+management:
+  breakeven_at_r: 1.0         # stop to break-even (after fees) at +1R
+  time_stop_minutes: 45
+
+backtest:
+  slippage_bps: 1.0
+  half_spread_bps: 1.0
+  prop_max_days: 30
+
+live:
+  rest_url: https://server-prod.hz.vestmarkets.com/v2
+  ws_url: wss://ws-prod.hz.vestmarkets.com/ws?version=1.0&xwebsocketserver=restserver0
+  poll_seconds: 2
+  max_slippage_bps: 25        # worst price accepted on market orders
+  leverage: 5

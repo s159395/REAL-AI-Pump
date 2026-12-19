@@ -1,5 +1,8 @@
 # Topstep 50K Combine Day-Trading Bot (TopstepX / ProjectX API)
 
+> This repository also contains a **scalping bot for Vest Markets perpetuals**
+> (`vest_scalper/`). See [VEST_SCALPER.md](VEST_SCALPER.md).
+
 An automated intraday futures bot built to pass the **Topstep $50K Trading
 Combine**. It trades through the official TopstepX API, opens trades with
 server-side stop-loss and take-profit brackets, closes them on target, stop,

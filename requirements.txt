@@ -1,4 +1,6 @@
 requests>=2.31
 PyYAML>=6.0
 tzdata>=2024.1   # timezone data (needed on Windows)
+eth-account>=0.11   # Vest: request signing
+websocket-client>=1.7   # Vest: live order-book feed
 pytest>=8.0      # tests only
