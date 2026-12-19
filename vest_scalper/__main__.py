@@ -334,6 +334,8 @@ def main(argv=None) -> int:
 
 
 def _entry() -> int:
+    import requests
+
     from .broker.vest_client import VestError
 
     try:
@@ -341,6 +343,12 @@ def _entry() -> int:
     except (RuntimeError, FileNotFoundError, ValueError, VestError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
+    except requests.RequestException as exc:
+        host = getattr(getattr(exc, "request", None), "url", None) or "the Vest API"
+        print(f"Network error reaching {host}: {exc.__class__.__name__}.\n"
+              "Check your internet connection and live.rest_url in the config. Vest blocks some\n"
+              "regions and cloud/VPN IPs; if the host never answers, that may be why.", file=sys.stderr)
+        return 2
     except KeyboardInterrupt:
         return 130
 

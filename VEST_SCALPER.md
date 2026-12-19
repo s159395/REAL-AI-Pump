@@ -21,10 +21,12 @@ backtests, paper trading and live trading all run the same engine.
 
 ## What still needs checking before real money
 
-I built this without access to Vest's docs site or its API: this build
-environment's network blocks them. Everything that depends on them comes from
-public client code that trades on Vest, and the tests run against fake
-exchanges. Check these before you go live:
+I built this without access to Vest's docs site or its API. The build
+environment's network blocked them at first. Once both API hosts were allowed,
+neither one answered from that cloud network, which is consistent with Vest
+blocking data-center or some regional IPs (not confirmed). Everything that
+depends on the API comes from public client code that trades on Vest, and the
+tests run against fake exchanges. Check these before you go live:
 
 | Item | Where it comes from | How to check |
 |---|---|---|
@@ -34,6 +36,9 @@ exchanges. Check these before you go live:
 | `/klines/history` for paging older candles | The October 2026 project mentions it; its parameters are a best guess | `download` prints where its data starts |
 | **Whether Vest Capital evaluation accounts can trade through the API at all** | Unknown | Ask Vest support, or check their terms, before you buy an evaluation for this |
 | Prop rules (target, drawdown, daily limit, reset time) | Third-party review sites disagree with each other | Your evaluation's own rules page. The bot refuses live trading until you set `prop.rules_verified: true` |
+
+If the host never answers you either (`Network error reaching ...`), try from a
+normal home connection without a VPN before suspecting the bot.
 
 If Vest's API differs, the client fails loudly. Every call raises an error
 that includes the exchange's message. The places to adjust are
